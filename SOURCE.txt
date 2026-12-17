@@ -1,0 +1,2 @@
+KamaKit Helper 0.0.1
+Exported from commit 38ad49ca69ccb0eb8d5733c2e9bd49ba7301e451 of the private KamaKit repository.

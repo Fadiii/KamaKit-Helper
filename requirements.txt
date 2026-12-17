@@ -1,0 +1,4 @@
+# The versions the published KamaKitHelper.exe is built with (Windows Python 3.13).
+pillow==13.0.0
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
