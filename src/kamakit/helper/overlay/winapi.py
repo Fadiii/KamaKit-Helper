@@ -72,7 +72,12 @@ def enable_dpi_awareness() -> None:
 def _exe_of(hwnd) -> str:
     pid = wintypes.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+    return exe_of_process(pid.value)
+
+
+def exe_of_process(pid: int) -> str:
+    """The file name of a running program, in lower case ("" when Windows does not say)."""
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return ""
     try:

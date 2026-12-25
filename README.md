@@ -18,7 +18,8 @@ This is its complete source code. You can read exactly what it does, and build t
 | Copies a `/travel` command or an item name to your clipboard when you click it | Update itself or download code |
 
 **Why it asks for administrator rights:** Windows only lets an administrator read network traffic. The Helper reads the game's
-traffic with Windows' own raw sockets (`src/kamakit/helper/live.py`); there is no driver to install.
+traffic with Windows' own raw sockets (`src/kamakit/helper/live.py`); there is no driver to install. To find the game's server connection
+it also asks Windows which connections Dofus has open (`src/kamakit/helper/connections.py`).
 
 **What it sends, and where:** only to the KamaKit site you linked it to (`https://kamakit.com` by default), with your account's
 token. The token is saved in `%APPDATA%\KamaKit\helper.json`, a folder other Windows users cannot read. You can unlink it any time on

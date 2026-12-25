@@ -46,14 +46,20 @@ def release_lock() -> None:
 
 
 class HelperApp:
-    def __init__(self, base: str, token: str | None, log=print):
+    startup = True
+
+    def __init__(self, base: str, token: str | None, log=print, startup: bool = True):
+        """`startup`: whether this build may be the one Windows starts at logon (extensions.startup_offered)."""
+        self.startup = startup
+        self.on_quit: list = []   # called once when the program ends, however it is asked to (quit, Windows closing): `quit` ends the process at once, so atexit and `finally` never run
+        self._quit_lock = threading.Lock()
         self.base, self.token, self.log = base.rstrip("/"), token, log
         self.sender = self.pipeline = None
         self.account: str | None = None
         self.linking = False
         self.started = time.time()
         self.on_settings = None   # set when the overlay runs: it opens the Settings window on its own thread (window.OverlayWindow.open_settings)
-        self.tray = tray.Tray(self._items, self._tip, self._action, on_open=lambda: self._open("/market"), log=log)
+        self.tray = tray.Tray(self._items, self._tip, self._action, on_open=lambda: self._open("/market"), log=log, on_end=self.clean_up)
         i18n.listeners.append(self.tray.refresh)   # the tooltip in the new language at once (the menu is built at each right click)
 
     # ------------------------------------------------------------------ life
@@ -61,7 +67,7 @@ class HelperApp:
     def start(self) -> bool:
         ok = self.tray.start()
         threading.Thread(target=self._keep_fresh, daemon=True).start()
-        if getattr(sys, "frozen", False):   # a newer download replaces the copy Windows starts at logon (autostart.py)
+        if self.startup and getattr(sys, "frozen", False):   # a newer download replaces the copy Windows starts at logon (autostart.py)
             threading.Thread(target=autostart.refresh, args=(sys.executable,), daemon=True).start()
         return ok
 
@@ -74,9 +80,20 @@ class HelperApp:
     def balloon(self, title: str, text: str) -> None:
         self.tray.balloon(title, text)
 
+    def clean_up(self) -> None:
+        """What must not outlive the program (`on_quit`), once; one that fails does not keep the others from running."""
+        with self._quit_lock:
+            hooks, self.on_quit = self.on_quit, []
+            for hook in hooks:
+                try:
+                    hook()
+                except Exception as e:   # noqa: BLE001
+                    self.log(f"helper: while quitting: {e}")
+
     def quit(self) -> None:
         self.log("helper: quitting")
         try:
+            self.clean_up()
             if self.sender:
                 self.sender.flush(2.0)
         finally:
@@ -110,7 +127,7 @@ class HelperApp:
                 "game_seen": bool(status.get("character") or status.get("quests") or status.get("map_id") is not None),
                 "game_unreadable": bool(status.get("unreadable")),
                 "last_sent": (time.time() - sender.last_ok) if sender and sender.last_ok else None,
-                "startup": autostart.enabled() if getattr(sys, "frozen", False) else False}
+                "startup": None if not self.startup else autostart.enabled() if getattr(sys, "frozen", False) else False}   # None: not offered
 
     def _items(self):
         return menu.menu(self.state())
@@ -147,7 +164,7 @@ class HelperApp:
 
     def open_settings(self) -> None:
         """The Settings window: the menu's details and the keyboard shortcuts (helper/settings.py)."""
-        startup = self.set_startup if getattr(sys, "frozen", False) else None
+        startup = self.set_startup if self.startup and getattr(sys, "frozen", False) else None
         if self.on_settings is not None:
             self.on_settings(self.state, startup)
         else:

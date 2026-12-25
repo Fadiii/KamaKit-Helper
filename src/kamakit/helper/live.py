@@ -2,7 +2,10 @@
 
 import socket
 import threading
+import time
+from collections import deque
 
+from kamakit.helper import connections
 from kamakit.helper.i18n import t
 from kamakit.protocol.gameserver import select_reply
 from kamakit.protocol.recording import GAME_PORTS, MAX_GAME_FRAME, wait_for_interrupt
@@ -73,6 +76,10 @@ def resolve_ipv4(host: str) -> list[str]:
         return []
 
 
+KEEP_BYTES = 8_000_000    # of the packets kept while a login's game connection is looked for (memory only, dropped when it is found)
+LOOK_EVERY_S = 0.5        # how often that connection is looked for
+ADAPTERS_EVERY_S = 5.0    # how often new network addresses are looked for (a VPN started, Wi-Fi came back)
+NOTHING_READ_S = 300.0    # the game has been connected this long and not one of its messages was seen: reported once
 GAME_DATA_WAIT_S = 30.0   # after the server choice, seconds without game data before it is reported
 
 
@@ -111,23 +118,49 @@ def local_addresses() -> list[str]:
     return [a for a in dict.fromkeys(found) if not a.startswith("127.") and a != "0.0.0.0"]
 
 
+def kinds(game) -> list[str]:
+    """The game's connections for the log and a report: kinds and ports, no address."""
+    return sorted({c.kind for c in game})[:20]
+
+
+def likely_reason(login: dict, game) -> str:
+    """Why a login's game data was not seen, from the game's own connections (`game`; None: they could not be listed)."""
+    if game is None:
+        return "ipv6" if login["server_v6"] and login["local_v6"] else "no_ipv4_address" if not login["server_v4"] else "unknown"
+    there = [c for c in game if c.port in login["offered"]]
+    if any(c.v6 and not c.loopback and login["server_v6"] for c in there):
+        return "ipv6"
+    if any(c.loopback for c in there):
+        return "local_program"   # a program on this computer stands between the game and its server (a booster, a proxy)
+    if any(c.state == connections.SYN_SENT for c in there):
+        return "blocked"   # the game waits for an answer
+    return "unknown" if there else "no_connection"
+
+
 class RawSniffer:
     """Calls `on_frame(payload, outgoing)` for every game frame, in arrival order. Nothing to install: Windows hands an administrator
     every IPv4 packet of an interface through a raw socket (SIO_RCVALL), in both directions. One socket per local address, each read by
     its own thread. It only reads: nothing is ever sent."""
 
     def __init__(self, on_frame, ports: tuple[int, ...] = GAME_PORTS, open_socket=None, addresses=None, resolve=None, log=None,
-                 report=None, resolve6=None, ipv6_route=None, wait_s: float = GAME_DATA_WAIT_S):
+                 report=None, resolve6=None, ipv6_route=None, wait_s: float = GAME_DATA_WAIT_S,
+                 game_connections=None):
         self.on_frame, self.ports = on_frame, ports
         self._open_socket, self._addresses = open_socket or self._windows_socket, addresses or local_addresses
         self._resolve, self._log = resolve or resolve_ipv4, log or (lambda line: None)
         self._report = report or (lambda code, fields: None)   # a problem for the site's diagnostics (dashboard/diagnostics.py)
         self._resolve6, self._ipv6_route, self._wait_s = resolve6 or count_ipv6, ipv6_route or has_ipv6_route, wait_s
+        self._connections = game_connections or connections.of_game
+        self._order = threading.RLock()    # one packet at a time over all adapters: kept packets are read before the ones that follow
+        self._kept: deque = deque()        # packets of unknown connections since a login whose game data has not come: see `_look`
+        self._kept_bytes = 0
+        self._read_any = False             # a game message was seen since the start
+        self._refused: dict[str, float] = {}   # address -> when to try it again
         self._login: dict | None = None   # the latest login's game server: its ports, and the port its data came on (None: not yet)
         self.servers: set[tuple[str, int]] = set()   # (address, port) of the game servers logins went to, on ports other than `ports` (443)
         self._streams: dict[tuple[str, str], StreamReader] = {}
         self._lock = threading.Lock()
-        self._sockets: list = []
+        self._sockets: dict[str, object] = {}   # local address -> its socket
         self._stop = threading.Event()
         self.running = False
 
@@ -148,20 +181,30 @@ class RawSniffer:
         parsed = parse_ipv4_tcp(data)
         if parsed is None:
             return
+        if parsed[5]:
+            with self._order:
+                self._segment(parsed)
+
+    def _segment(self, parsed) -> None:
         src, dst, sport, dport, seq, payload = parsed
-        if not payload:
-            return
         if dport in self.ports or (dst, dport) in self.servers:
             outgoing = True
         elif sport in self.ports or (src, sport) in self.servers:
             outgoing = False
         else:
+            if self._waiting():
+                self._kept.append(parsed)
+                self._kept_bytes += len(payload)
+                while self._kept_bytes > KEEP_BYTES:
+                    self._kept_bytes -= len(self._kept.popleft()[5])
             return
         with self._lock:
             reader = self._streams.setdefault((f"{src}:{sport}", f"{dst}:{dport}"), StreamReader())
             frames = reader.feed(seq, payload)
+        self._read_any = self._read_any or bool(frames)
         login = self._login
         if not outgoing and login is not None and login["port"] is None and any(f[:1] != b"\x12" for f in frames):
+            self._forget()
             login["port"] = sport   # the first game message of this login (a connection server's is field 2: 0x12)
             self._log(f"helper: the game reads its server on port {sport}")
             if sport not in self.ports:
@@ -187,13 +230,14 @@ class RawSniffer:
         elif extra and not addresses:
             self._log(f"helper: could not resolve the game server: only port {', '.join(map(str, self.ports))} is read")
         login = {"port": None, "offered": list(server.ports), "watched": sorted(set(self.ports) | {p for _, p in self.servers}),
-                 "server_v4": len(addresses) if extra else None}
+                 "server_v4": len(addresses) if extra else None, "addresses": set(addresses), "until": time.monotonic() + self._wait_s}
+        self._forget()
         self._login = login
         threading.Thread(target=self._check, args=(login, server.host), daemon=True, name="login-check").start()
 
     def _facts(self, login: dict) -> dict:
         """What a report says about a login: ports and counts only, never an address or a name."""
-        return {k: login[k] for k in ("port", "offered", "watched", "server_v4", "server_v6", "local_v6", "adapters") if login.get(k) is not None}
+        return {k: login[k] for k in ("port", "offered", "watched", "server_v4", "server_v6", "local_v6", "adapters", "game") if login.get(k) is not None}
 
     def _check(self, login: dict, host: str) -> None:
         """The game connects to its server at once after the server choice (the character list comes from there). No game data
@@ -203,39 +247,121 @@ class RawSniffer:
         login["server_v6"], login["local_v6"], login["adapters"] = self._resolve6(host), self._ipv6_route(), len(self._sockets)
         if self._stop.wait(self._wait_s) or login["port"] is not None or self._login is not login:
             return
-        likely = ("ipv6" if login["server_v6"] and login["local_v6"] else "no_ipv4_address" if not login["server_v4"] else "unknown")
+        game = self._connections()
+        if game is not None:
+            login["game"] = kinds(game)
+        likely = likely_reason(login, game)
         facts = {**self._facts(login), "likely": likely}
         self._log(f"helper: no game data {self._wait_s:.0f} s after the server choice ({', '.join(f'{k} {v}' for k, v in facts.items())})")
         self._report("no_game_data", facts)
 
-    def _read(self, sock) -> None:
+    # -- the game's own connections (connections.py)
+
+    def _waiting(self) -> bool:
+        login = self._login
+        return login is not None and login["port"] is None and time.monotonic() < login["until"]
+
+    def _forget(self) -> None:
+        self._kept, self._kept_bytes = deque(), 0
+
+    def _look(self) -> None:
+        """While a login's game data has not come: is the game connected somewhere this reader does not follow? The game server's own
+        address, on any port, is followed at once; another address only when what came from there reads as game messages (the game also
+        opens web connections). What was kept of the connection is read first: the character and its quests come in its first second."""
+        with self._order:
+            if not self._waiting():
+                self._forget()
+                return
+        for c in self._connections() or ():
+            if c.v6 or c.loopback or c.port in self.ports or (c.remote, c.port) in self.servers:
+                continue
+            with self._order:
+                if c.remote not in self._login["addresses"] and not self._speaks_game(c.remote, c.port):
+                    continue
+                kept = [p for p in self._kept if (p[0], p[2]) == (c.remote, c.port) or (p[1], p[3]) == (c.remote, c.port)]
+                self.servers = self.servers | {(c.remote, c.port)}
+                self._log(f"helper: the game's server connection was found on port {c.port}")
+                for segment in kept:
+                    self._segment(segment)
+
+    def _speaks_game(self, address: str, port: int) -> bool:
+        reader, first = StreamReader(), True
+        for src, _dst, sport, _dport, seq, payload in self._kept:
+            if (src, sport) == (address, port):
+                if first and payload[:1] in b"\x14\x15\x16\x17" and payload[1:2] == b"\x03":   # TLS: a web connection
+                    return False
+                first = False
+                if reader.feed(seq, payload):
+                    return True
+        return False
+
+    def _watch(self) -> None:
+        """Beside the reading threads: looks for the game's connection after a login, and for network addresses that came since the start."""
+        adapters_due, connected_since, told = time.monotonic() + ADAPTERS_EVERY_S, None, False
+        while not self._stop.wait(LOOK_EVERY_S):
+            try:
+                self._look()
+                now = time.monotonic()
+                if now < adapters_due:
+                    continue
+                adapters_due = now + ADAPTERS_EVERY_S
+                self._open_new()
+                if self._read_any or told:
+                    continue
+                game = self._connections()
+                if not game:
+                    connected_since = None
+                    continue
+                connected_since = connected_since or now
+                if now - connected_since >= NOTHING_READ_S:
+                    told = True
+                    self._log(f"helper: the game is connected ({', '.join(kinds(game))}) but none of its messages were seen")
+                    self._report("nothing_read", {"game": kinds(game), "adapters": len(self._sockets)})
+            except Exception as e:   # noqa: BLE001 - looking for more never stops the reading
+                self._log(f"helper: looking at the game's connections: {e}")
+
+    def _open_new(self) -> list[str]:
+        """A socket and a reading thread for each address that has none; the errors of those that refused."""
+        errors = []
+        for address in self._addresses():
+            if address in self._sockets or time.monotonic() < self._refused.get(address, 0):
+                continue
+            try:
+                sock = self._open_socket(address)
+            except OSError as e:
+                errors.append(f"{address}: {e}")
+                self._refused[address] = time.monotonic() + 60
+                continue
+            self._sockets[address] = sock
+            if self.running:
+                self._log("helper: also watching a network connection that came up since the start")
+            threading.Thread(target=self._read, args=(sock, address), daemon=True).start()
+        return errors
+
+    def _read(self, sock, address: str | None = None) -> None:
         while not self._stop.is_set():
             try:
                 data = sock.recv(65565)
             except TimeoutError:
                 continue
             except OSError:
+                if not self._stop.is_set():   # the adapter went away: read again when its address is back
+                    self._sockets.pop(address, None)
                 return
             self._packet(data)
 
     def start(self):
-        errors = []
-        for address in self._addresses():
-            try:
-                self._sockets.append(self._open_socket(address))
-            except OSError as e:
-                errors.append(f"{address}: {e}")
+        errors = self._open_new()
         if not self._sockets:
             raise SystemExit(t("Could not watch the network ({errors}). Run KamaKit Helper as administrator: right-click, Run as administrator.",
                                errors="; ".join(errors or [t("no network address")])))
-        for sock in self._sockets:
-            threading.Thread(target=self._read, args=(sock,), daemon=True).start()
         self.running = True
+        threading.Thread(target=self._watch, daemon=True, name="game-connections").start()
 
     def stop(self) -> None:
         self._stop.set()
         self.running = False
-        for sock in self._sockets:
+        for sock in list(self._sockets.values()):
             try:
                 sock.close()
             except OSError:

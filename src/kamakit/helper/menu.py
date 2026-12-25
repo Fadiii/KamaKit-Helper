@@ -64,7 +64,7 @@ def menu(state: dict) -> list[Item]:
               Item(separator=True),
               Item(t("Open KamaKit"), "open_site"), Item(t("My quests"), "open_quests"), Item(t("Helper page"), "open_helper"),
               Item(separator=True),
-              Item(t("Start with Windows"), "toggle_startup", checked=bool(state.get("startup"))),
+              *([Item(t("Start with Windows"), "toggle_startup", checked=bool(state.get("startup")))] if state.get("startup", False) is not None else []),
               Item(t("Link a different account"), "relink", enabled=not state.get("linking")),
               Item(t("Open the log"), "open_log"),
               Item(separator=True),

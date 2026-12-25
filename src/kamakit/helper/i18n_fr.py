@@ -3,8 +3,8 @@ the packaged program carries it with no data file. tests/test_helper_i18n.py lis
 
 FR = {
     # ------------------------------------------------------------------ start, link, errors (__main__.py, app.py, login.py, live.py)
-    "KamaKit Helper is already running: look for its icon in the notification area, next to the clock.":
-        "KamaKit Helper est déjà lancé : son icône est dans la zone de notification, à côté de l'horloge.",
+    "KamaKit Helper is already running: look for its icon in the notification area, next to the clock. To start another version, quit that one first: right-click its icon, then Quit KamaKit Helper.":
+        "KamaKit Helper est déjà lancé : son icône est dans la zone de notification, à côté de l'horloge. Pour lancer une autre version, quittez d'abord celle-ci : clic droit sur son icône, puis Quitter KamaKit Helper.",
     "KamaKit Helper is linked": "KamaKit Helper est relié",
     "It runs from the icon next to the clock (right-click it for options). Now log in to your character in the game, or go back to the character list and choose it again.":
         "Il fonctionne depuis l'icône à côté de l'horloge (clic droit pour les options). Connectez-vous maintenant à votre personnage dans le jeu, ou revenez à la liste des personnages et choisissez-le à nouveau.",

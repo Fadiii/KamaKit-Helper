@@ -316,9 +316,10 @@ def main(extensions=()) -> None:
     face = None   # the notification-area icon: how the packaged program talks to its user
     if live and helper_tray.available and not args.no_tray:
         if helper_app.already_running():
-            helper_app.message_box(t("KamaKit Helper is already running: look for its icon in the notification area, next to the clock."))
+            helper_app.message_box(t("KamaKit Helper is already running: look for its icon in the notification area, next to the clock. To start another version, quit that one first: right-click its icon, then Quit KamaKit Helper."))
             return
-        face = helper_app.HelperApp(args.dashboard or saved.get("url") or SITE, args.token, log=lambda m: print(m, file=sys.stderr))
+        face = helper_app.HelperApp(args.dashboard or saved.get("url") or SITE, args.token, log=lambda m: print(m, file=sys.stderr),
+                                    startup=helper_extensions.startup_offered(extensions))
         if not face.start():
             face = None   # no icon is no reason not to work
     if live and not args.token and (args.login or (getattr(sys, "frozen", False) and not args.dashboard)):
@@ -433,6 +434,8 @@ def main(extensions=()) -> None:
     model.start()
     sniffer.start()
     features = helper_extensions.start(extensions, pipeline, args.dashboard, args.token, log, args)
+    if face:
+        face.on_quit += [feature.stop for feature in features]   # quitting from the icon ends the process: the `finally` below is for the other ways out
     log("The on-screen guide appears over the game while a quest is watched (press the target button on a quest on kamakit.com).")
     try:
         window = OverlayWindow(model, args.window_title, log=log, features=features)

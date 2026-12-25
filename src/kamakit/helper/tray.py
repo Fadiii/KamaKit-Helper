@@ -14,6 +14,7 @@ available = sys.platform == "win32"
 ICON_FILE = Path(__file__).parent / "helper.ico"
 
 WM_DESTROY, WM_COMMAND, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_CONTEXTMENU, WM_NULL, WM_APP = 0x2, 0x111, 0x203, 0x205, 0x7B, 0x0, 0x8000
+WM_ENDSESSION = 0x16
 CALLBACK = WM_APP + 1
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 0x1, 0x2, 0x4, 0x10
@@ -72,8 +73,9 @@ if available:
 class Tray:
     """`items()` returns the current menu (menu.Item list), `tip()` the tooltip, `on_action(name)` runs a chosen action, `on_open()` a double-click."""
 
-    def __init__(self, items, tip, on_action, on_open=None, log=print):
+    def __init__(self, items, tip, on_action, on_open=None, log=print, on_end=None):
         self.items, self.tip, self.on_action, self.on_open, self.log = items, tip, on_action, on_open, log
+        self.on_end = on_end   # called when Windows closes the session (shut down, sign out): the process ends right after
         self.hwnd = None
         self._icon = None
         self._ready = threading.Event()
@@ -157,6 +159,9 @@ class Tray:
                 return 0
             if message == getattr(self, "_taskbar_created", -1):
                 self._notify(NIM_ADD)
+                return 0
+            if message == WM_ENDSESSION and wparam and self.on_end:
+                self.on_end()   # here, not in a thread: Windows ends the process once this returns
                 return 0
             if message == WM_DESTROY:
                 user32.PostQuitMessage(0)

@@ -18,7 +18,8 @@ Voici son code source complet. Vous pouvez lire exactement ce qu'il fait, et com
 | Copier une commande `/travel` ou un nom d'objet dans le presse-papiers quand vous cliquez dessus | Se mettre à jour tout seul ou télécharger du code |
 
 **Pourquoi il demande les droits d'administrateur :** Windows ne laisse qu'un administrateur lire le trafic réseau. Le Helper lit le
-trafic du jeu avec les sockets bruts de Windows (`src/kamakit/helper/live.py`) ; aucun pilote à installer.
+trafic du jeu avec les sockets bruts de Windows (`src/kamakit/helper/live.py`) ; aucun pilote à installer. Pour trouver la
+connexion au serveur du jeu, il demande aussi à Windows quelles connexions Dofus a ouvertes (`src/kamakit/helper/connections.py`).
 
 **Ce qu'il envoie, et où :** uniquement au site KamaKit auquel vous l'avez relié (`https://kamakit.com` par défaut), avec le jeton de
 votre compte. Le jeton est enregistré dans `%APPDATA%\KamaKit\helper.json`, un dossier que les autres utilisateurs de Windows ne

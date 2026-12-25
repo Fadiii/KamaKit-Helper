@@ -6,6 +6,9 @@ An extension is an object with two methods, both optional:
 - `start(pipeline, site, token, log, args) -> list[Feature]`: called once the game is being watched, with the overlay about to open.
   `pipeline.observers` takes a callable `(payload, outgoing)` that sees every game frame.
 
+- `startup = False`: this build is never the one Windows starts at logon. The public program keeps a copy of itself for that
+  (autostart.py), and another build that took its place would then run at every logon under the public program's name.
+
 A Feature is something the player switches on and off with a keyboard shortcut and that shows a few lines in a small box over the game.
 """
 
@@ -30,6 +33,10 @@ class Feature:
 
     def stop(self) -> None:
         """The Helper is closing."""
+
+
+def startup_offered(extensions) -> bool:
+    return all(getattr(extension, "startup", True) for extension in extensions)
 
 
 def add_arguments(extensions, parser) -> None:
