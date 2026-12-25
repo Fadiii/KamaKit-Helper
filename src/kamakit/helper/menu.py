@@ -45,6 +45,8 @@ def status_lines(state: dict) -> list[str]:
     lines.append(t("KamaKit: connected") if ok else t("KamaKit: cannot be reached, will retry") if ok is False else t("KamaKit: connecting…"))
     if state.get("character"):
         lines.append(t("Character: {name}", name=state["character"]))
+    elif state.get("game_hidden"):
+        lines.append(t("Game: its replies are hidden by a firewall or antivirus"))
     elif state.get("game_unreadable"):
         lines.append(t("Game: seen, but this game version is new: KamaKit Helper needs an update"))
     elif state.get("game_seen"):

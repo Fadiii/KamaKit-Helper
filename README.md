@@ -21,6 +21,11 @@ This is its complete source code. You can read exactly what it does, and build t
 traffic with Windows' own raw sockets (`src/kamakit/helper/live.py`); there is no driver to install. To find the game's server connection
 it also asks Windows which connections Dofus has open (`src/kamakit/helper/connections.py`).
 
+**The one Windows setting it changes:** at each start it replaces the Windows Firewall's inbound rules for this program file with one
+that allows it, named `KamaKit Helper` (`src/kamakit/helper/firewall.py`). Without it, Windows can hide what the game receives. The rule is
+for this program only, and the Helper accepts no connections. To remove it, as administrator:
+`netsh advfirewall firewall delete rule name="KamaKit Helper"`.
+
 **What it sends, and where:** only to the KamaKit site you linked it to (`https://kamakit.com` by default), with your account's
 token. The token is saved in `%APPDATA%\KamaKit\helper.json`, a folder other Windows users cannot read. You can unlink it any time on
 your KamaKit Account page. When it cannot read the game properly, it also sends a short problem report (which ports and kinds of

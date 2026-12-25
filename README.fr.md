@@ -21,6 +21,11 @@ Voici son code source complet. Vous pouvez lire exactement ce qu'il fait, et com
 trafic du jeu avec les sockets bruts de Windows (`src/kamakit/helper/live.py`) ; aucun pilote à installer. Pour trouver la
 connexion au serveur du jeu, il demande aussi à Windows quelles connexions Dofus a ouvertes (`src/kamakit/helper/connections.py`).
 
+**Le seul réglage de Windows qu'il change :** à chaque démarrage, il remplace les règles entrantes du Pare-feu Windows pour ce fichier
+par une règle qui l'autorise, nommée `KamaKit Helper` (`src/kamakit/helper/firewall.py`). Sans elle, Windows peut cacher ce que le jeu
+reçoit. La règle ne concerne que ce programme, et le Helper n'accepte aucune connexion. Pour la supprimer, en administrateur :
+`netsh advfirewall firewall delete rule name="KamaKit Helper"`.
+
 **Ce qu'il envoie, et où :** uniquement au site KamaKit auquel vous l'avez relié (`https://kamakit.com` par défaut), avec le jeton de
 votre compte. Le jeton est enregistré dans `%APPDATA%\KamaKit\helper.json`, un dossier que les autres utilisateurs de Windows ne
 peuvent pas lire. Vous pouvez le délier à tout moment depuis la page Compte de KamaKit. Quand il n'arrive pas à lire correctement le

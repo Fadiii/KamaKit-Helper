@@ -14,10 +14,13 @@ from kamakit.quests import clipboard
 
 POLL_S = 0.5   # longest wait between asking the dashboard for the guide; a batch the dashboard takes asks sooner (refresh)
 RELOGIN_WARNING = N_("Please relogin to sync with KamaKit")
+HIDDEN_WARNING = N_("A firewall or antivirus hides the game from KamaKit")
 
 
 def warnings(status: dict) -> list[str]:
     """One warning while the Helper has missed the login: it knows neither the character nor the quest list (both come at login)."""
+    if status.get("hidden"):   # logging in again would change nothing
+        return [t(HIDDEN_WARNING)]
     return [] if status["character"] and status["quests"] else [t(RELOGIN_WARNING)]
 
 

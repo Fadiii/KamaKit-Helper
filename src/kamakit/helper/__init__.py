@@ -10,6 +10,7 @@ anything to the game, never clicks or types for the player, and never sees the a
 | __main__.py | starting up: the options, linking the account, the network reader, the overlay, the tray icon |
 | extensions.py | optional features another build can add (the public program has none) |
 | live.py | the network reader (Windows raw sockets) and TCP reassembly |
+| firewall.py | the Windows Firewall rule that lets this program see what the game receives |
 | connections.py | which connections the game has open, from Windows' own list |
 | model.py | what the overlay shows: where the character is, the quest step from the site |
 | sender.py | posting events to the site in the background, in order, with retries |

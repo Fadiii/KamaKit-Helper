@@ -34,6 +34,7 @@ class Pipeline:
         self.server_id = self._explicit_server = server_id
         self._warned = False
         self._told_unreadable = False
+        self.hidden = False   # a firewall hides what the game receives from this program (live.py)
         self._sent: dict | None = None   # the character as last delivered
         self._lock = threading.Lock()   # the sniffer thread writes the game state, the overlay reads it
         self._sent_for: int | None = None
@@ -54,6 +55,7 @@ class Pipeline:
             return {"character": character is not None, "quests": self.tracker.quests_synced,
                     "name": character.get("name") if character else None, "map_id": self.tracker.place_id,
                     **({"unreadable": True} if self.tracker.unreadable else {}),
+                    **({"hidden": True} if self.hidden else {}),
                     **({"zaaps": sorted(self.tracker.state.zaaps)} if self.tracker.state.zaaps is not None else {}),
                     **({"kamas": self.tracker.state.kamas} if self.tracker.state.kamas is not None else {}),
                     **({"zone_bonuses": self.tracker.zone_bonuses, "server": self.server_id} if self.tracker.zone_bonuses else {})}
@@ -117,6 +119,11 @@ class Pipeline:
             self.log("helper: quest or inventory data seen, but not which character it belongs to. Log out to the character list "
                      "and choose the character again.")
 
+
+    def replies_hidden(self, hidden: bool) -> None:
+        self.hidden = hidden
+        if self.on_status:   # now: no frame may come for a while
+            self.on_status(self.status())
 
     def _problem(self, code: str, **fields) -> None:
         if self.on_report:
@@ -418,7 +425,16 @@ def main(extensions=()) -> None:
     print(f"Watching the game (tcp 5555, or 443 when the game server uses it); sending quest progress to {args.dashboard}.\n"
           "Started after logging in? Log out to the character list and choose the character again, so it sees who you are. "
           "Quests finished earlier and the first inventory are only seen at login (or when a window such as the marketplace re-sends the items).", file=sys.stderr)
-    sniffer = RawSniffer(pipeline.frame, log=log, report=pipeline.on_report)   # raw sockets, as administrator: nothing to install
+    allowed = None
+    if getattr(sys, "frozen", False):   # from the source the program would be python.exe: no rule for that
+        from kamakit.helper import firewall
+        allowed = firewall.allow(sys.executable, log)
+
+    def on_hidden(hidden: bool) -> None:
+        pipeline.replies_hidden(hidden)
+        if hidden and face:
+            face.balloon("KamaKit Helper", t("Your firewall or antivirus hides the game's replies from KamaKit Helper. Allow KamaKitHelper.exe in it, then log in to the game again."))
+    sniffer = RawSniffer(pipeline.frame, log=log, report=pipeline.on_report, on_hidden=on_hidden, firewall=allowed)   # raw sockets, as administrator: nothing to install
     if args.no_overlay:
         sniffer.run()
         return

@@ -88,6 +88,10 @@ FR = {
         "{key} seul se déclencherait pendant que vous écrivez dans le chat du jeu : ajoutez Ctrl, Alt ou Maj",
 
     # ------------------------------------------------------------------ quest tracker over the game (overlay/window.py, model.py)
+    "A firewall or antivirus hides the game from KamaKit": "Un pare-feu ou un antivirus cache le jeu à KamaKit",
+    "Game: its replies are hidden by a firewall or antivirus": "Jeu : ses réponses sont cachées par un pare-feu ou un antivirus",
+    "Your firewall or antivirus hides the game's replies from KamaKit Helper. Allow KamaKitHelper.exe in it, then log in to the game again.":
+        "Votre pare-feu ou votre antivirus cache les réponses du jeu à KamaKit Helper. Autorisez-y KamaKitHelper.exe, puis reconnectez-vous au jeu.",
     "Please relogin to sync with KamaKit": "Reconnectez-vous pour synchroniser avec KamaKit",
     "Press {key} to show the Quest Tracker": "Appuyez sur {key} pour afficher le suivi de quêtes",
     "No quest watched. Press the target\nbutton on a quest in the dashboard.": "Aucune quête suivie. Cliquez sur la cible\nd'une quête sur le site.",

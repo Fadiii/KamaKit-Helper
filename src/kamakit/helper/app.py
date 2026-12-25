@@ -125,7 +125,7 @@ class HelperApp:
         return {"version": __version__, "account": self.account, "account_linked": bool(self.token), "linking": self.linking,
                 "site_ok": sender.site_ok if sender else None, "character": status.get("name") if status.get("character") else None,
                 "game_seen": bool(status.get("character") or status.get("quests") or status.get("map_id") is not None),
-                "game_unreadable": bool(status.get("unreadable")),
+                "game_unreadable": bool(status.get("unreadable")), "game_hidden": bool(status.get("hidden")),
                 "last_sent": (time.time() - sender.last_ok) if sender and sender.last_ok else None,
                 "startup": None if not self.startup else autostart.enabled() if getattr(sys, "frozen", False) else False}   # None: not offered
 

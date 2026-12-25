@@ -80,6 +80,7 @@ KEEP_BYTES = 8_000_000    # of the packets kept while a login's game connection 
 LOOK_EVERY_S = 0.5        # how often that connection is looked for
 ADAPTERS_EVERY_S = 5.0    # how often new network addresses are looked for (a VPN started, Wi-Fi came back)
 NOTHING_READ_S = 300.0    # the game has been connected this long and not one of its messages was seen: reported once
+NO_REPLY_S = 15.0         # the game sent something this long ago and nothing at all came back: its replies are hidden from us
 GAME_DATA_WAIT_S = 30.0   # after the server choice, seconds without game data before it is reported
 
 
@@ -144,7 +145,7 @@ class RawSniffer:
 
     def __init__(self, on_frame, ports: tuple[int, ...] = GAME_PORTS, open_socket=None, addresses=None, resolve=None, log=None,
                  report=None, resolve6=None, ipv6_route=None, wait_s: float = GAME_DATA_WAIT_S,
-                 game_connections=None):
+                 game_connections=None, on_hidden=None, firewall: bool | None = None):
         self.on_frame, self.ports = on_frame, ports
         self._open_socket, self._addresses = open_socket or self._windows_socket, addresses or local_addresses
         self._resolve, self._log = resolve or resolve_ipv4, log or (lambda line: None)
@@ -154,6 +155,11 @@ class RawSniffer:
         self._order = threading.RLock()    # one packet at a time over all adapters: kept packets are read before the ones that follow
         self._kept: deque = deque()        # packets of unknown connections since a login whose game data has not come: see `_look`
         self._kept_bytes = 0
+        self._on_hidden = on_hidden or (lambda hidden: None)   # told when the game's replies are hidden from this program, and when they show
+        self._firewall = firewall          # whether our firewall rule was made (firewall.py; None: not tried), for the report
+        self._sent_at: float | None = None   # the first thing the game was seen sending
+        self._received = False             # anything was seen coming back
+        self.hidden = False
         self._read_any = False             # a game message was seen since the start
         self._refused: dict[str, float] = {}   # address -> when to try it again
         self._login: dict | None = None   # the latest login's game server: its ports, and the port its data came on (None: not yet)
@@ -198,6 +204,14 @@ class RawSniffer:
                 while self._kept_bytes > KEEP_BYTES:
                     self._kept_bytes -= len(self._kept.popleft()[5])
             return
+        if outgoing:
+            self._sent_at = self._sent_at or time.monotonic()
+        elif not self._received:
+            self._received = True
+            if self.hidden:
+                self.hidden = False
+                self._log("helper: the game's replies are seen now")
+                self._on_hidden(False)
         with self._lock:
             reader = self._streams.setdefault((f"{src}:{sport}", f"{dst}:{dport}"), StreamReader())
             frames = reader.feed(seq, payload)
@@ -301,6 +315,7 @@ class RawSniffer:
         while not self._stop.wait(LOOK_EVERY_S):
             try:
                 self._look()
+                self._check_replies()
                 now = time.monotonic()
                 if now < adapters_due:
                     continue
@@ -319,6 +334,17 @@ class RawSniffer:
                     self._report("nothing_read", {"game": kinds(game), "adapters": len(self._sockets)})
             except Exception as e:   # noqa: BLE001 - looking for more never stops the reading
                 self._log(f"helper: looking at the game's connections: {e}")
+
+    def _check_replies(self) -> None:
+        """What the game sends is seen, and nothing its server answers: something on this computer (the Windows Firewall, an antivirus with
+        its own) keeps incoming traffic from this program. No login would ever show a character: the player and the site are told, once."""
+        if self.hidden or self._received or self._sent_at is None or time.monotonic() - self._sent_at < NO_REPLY_S:
+            return
+        self.hidden = True
+        self._log("helper: the game is seen sending, but none of the replies: a firewall or antivirus hides them from KamaKit Helper")
+        self._on_hidden(True)
+        self._report("replies_hidden", {"game": kinds(self._connections() or ()), "adapters": len(self._sockets),
+                                        **({"firewall_rule": self._firewall} if self._firewall is not None else {})})
 
     def _open_new(self) -> list[str]:
         """A socket and a reading thread for each address that has none; the errors of those that refused."""
