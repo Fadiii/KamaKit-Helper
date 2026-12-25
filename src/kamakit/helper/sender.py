@@ -39,6 +39,7 @@ MAX_BATCHES = 50   # batches sent together in one request at most (the site take
 MAX_TOGETHER = 400_000   # bytes of batches sent together at most: the site refuses a request over 1 MiB
 BULK = {"price_history", "averages"}   # market data: many, and nobody is waiting for them
 MARKET = BULK | {"lots"}
+MAX_REPORTS = 50   # problem reports waiting at most (dashboard/diagnostics.py takes 20 a request, 100 a day)
 LOTS = "lots"   # lot prices: a list on the site waits for each one while the player looks it up, so they go before the bulk
 
 
@@ -49,6 +50,9 @@ class Sender:
         self.url = base_url.rstrip("/") + ("/api/me/ingest" if token else "/api/quests/ingest")
         self.status_url = base_url.rstrip("/") + "/api/helper/status"
         self.ping_url = base_url.rstrip("/") + "/api/helper/ping"
+        self.diagnostics_url = base_url.rstrip("/") + "/api/helper/diagnostics"
+        self._reports: deque = deque(maxlen=MAX_REPORTS)   # problem reports (helper/live.py, __main__.py), sent when nothing urgent waits
+        self._reports_due = 0.0   # monotonic: after a failure they wait for the next ping's time
         self.log = log
         self._ready = threading.Condition()
         self._queue: deque = deque()
@@ -111,6 +115,12 @@ class Sender:
             self._status = status
             self._ready.notify()
 
+    def report(self, entry: dict) -> None:
+        """A problem the Helper found reading the game (a short code and a few numbers): kept 30 days with the account on the site."""
+        with self._ready:
+            self._reports.append(entry)
+            self._ready.notify()
+
     def flush(self, timeout: float = 15.0) -> bool:
         """Wait until everything queued has been delivered (used when a recording ends)."""
         deadline = time.monotonic() + timeout
@@ -152,11 +162,15 @@ class Sender:
                 if self._status is not None:
                     status, self._status = self._status, None
                     return "status", status
+                if self._reports and time.monotonic() >= self._reports_due:
+                    reports = [self._reports.popleft() for _ in range(min(20, len(self._reports)))]
+                    return "reports", reports
                 if self._bulk:
                     self._posting = True
                     return "bulk", self._bulk.popleft()
                 self._posting = False
-                self._ready.wait(None if self._ping_due is None else max(0.01, self._ping_due - time.monotonic()))
+                due = [t for t in (self._ping_due, self._reports_due if self._reports else None) if t is not None]
+                self._ready.wait(max(0.01, min(due) - time.monotonic()) if due else None)
 
     def _run(self) -> None:
         while True:
@@ -165,6 +179,12 @@ class Sender:
                 self._ping()
             elif what == "status":
                 post(self.status_url, payload, **({"token": self.token} if self.token else {}))
+            elif what == "reports":
+                error = post(self.diagnostics_url, {"reports": payload}, **({"token": self.token} if self.token else {}))
+                if error is not None and not error.startswith("rejected"):   # not reached: they go again a minute later (a refusal is final)
+                    with self._ready:
+                        self._reports.extendleft(reversed(payload))
+                        self._reports_due = time.monotonic() + PING_EVERY
             else:
                 self._deliver([payload] if what == "bulk" else payload, what == "bulk")
             with self._ready:

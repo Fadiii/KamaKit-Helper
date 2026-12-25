@@ -80,7 +80,7 @@ REGISTRY: dict[str, dict[str, str]] = {
         "pods": "iqq",                   # {1: pods used, 2: pods max}
         "item_added": "iqx",             # {2: item entry}
         "item_removed": "iqm",           # {1: uid}
-        "item_quantity": "irx",          # {2: {1: quantity, 4: container}, 3: {1: new quantity, 3: uid}}: a stack whose quantity changed (Lemon 10 -> 9 after a sale). Container 1 = bag, 2 = bank (a craft using bank stacks, 2026-10-26)
+        "item_quantity": "irx",          # {2: {1: quantity, 4: container}} per place, {3: {1: new total, 3: uid}}: a stack whose quantity changed (Lemon 10 -> 9 after a sale). Container 1 = bag, 2 = bank, 3 = Haven Bag (wealth/tracker.py)
         "item_moved": "iqn",             # {1: uid, 3: new position}: equip / unequip (63 = bag, 7 = cape slot)
         "kamas_update": "ith",           # {2: kamas total}: arrives with every change, before the stats message
         "bank_contents": "irp",         # bank opened: {1: bank kamas, 2: inventory entry...}; zero kamas omitted (2026-11-02 capture)

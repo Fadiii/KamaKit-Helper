@@ -22,7 +22,10 @@ trafic du jeu avec les sockets bruts de Windows (`src/kamakit/helper/live.py`) ;
 
 **Ce qu'il envoie, et où :** uniquement au site KamaKit auquel vous l'avez relié (`https://kamakit.com` par défaut), avec le jeton de
 votre compte. Le jeton est enregistré dans `%APPDATA%\KamaKit\helper.json`, un dossier que les autres utilisateurs de Windows ne
-peuvent pas lire. Vous pouvez le délier à tout moment depuis la page Compte de KamaKit.
+peuvent pas lire. Vous pouvez le délier à tout moment depuis la page Compte de KamaKit. Quand il n'arrive pas à lire correctement le
+jeu, il envoie aussi un court rapport du problème (les ports et types de connexion utilisés par le jeu, combien de ses messages ont été
+reconnus ; jamais une adresse, un nom ni ce que vous avez tapé), que le site garde 30 jours (`src/kamakit/helper/live.py`,
+`src/kamakit/helper/__main__.py`).
 
 ## L'utiliser
 

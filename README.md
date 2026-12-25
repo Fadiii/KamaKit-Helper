@@ -22,7 +22,9 @@ traffic with Windows' own raw sockets (`src/kamakit/helper/live.py`); there is n
 
 **What it sends, and where:** only to the KamaKit site you linked it to (`https://kamakit.com` by default), with your account's
 token. The token is saved in `%APPDATA%\KamaKit\helper.json`, a folder other Windows users cannot read. You can unlink it any time on
-your KamaKit Account page.
+your KamaKit Account page. When it cannot read the game properly, it also sends a short problem report (which ports and kinds of
+connection the game uses, how many of its messages were recognised; never an address, a name or anything you typed), which the site
+keeps 30 days (`src/kamakit/helper/live.py`, `src/kamakit/helper/__main__.py`).
 
 ## Use it
 

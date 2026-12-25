@@ -173,6 +173,8 @@ class HelperApp:
         config.forget()
         self.balloon("KamaKit Helper", t("Restarting to link a different account…"))
         release_lock()   # else the new process may find this one still running and quit
-        subprocess.Popen([sys.executable], close_fds=True)
+        # a fresh one-file program, not this one's child: else it reuses this process's unpacked folder, which goes when this one quits,
+        # and the new one crashes at its next import (base_library.zip missing, a player's log, 2026-12-25)
+        subprocess.Popen([sys.executable], close_fds=True, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
         time.sleep(1.0)
         self.quit()

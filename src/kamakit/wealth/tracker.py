@@ -95,19 +95,48 @@ class Wealth:
                 self.bank = extra
                 return True
         elif msg.name == "item_quantity":
-            body = dict(scan_fields(msg.raw_body))
-            where = dict(scan_fields(body[2])) if isinstance(body.get(2), bytes) else {}
-            if where.get(4) in (2, 3):
-                stack = dict(scan_fields(body[3])) if isinstance(body.get(3), bytes) else {}
-                uid, quantity = stack.get(3), stack.get(1, 0)   # protobuf leaves out a zero
-                storage = self.bank if where[4] == 2 else self.haven
-                if storage is not None and uid in storage and isinstance(quantity, int):
-                    if quantity > 0:
-                        storage[uid].quantity = quantity
-                    else:
-                        del storage[uid]
-                return True
+            return self._split_quantity(msg, state)
         return False
+
+    def _split_quantity(self, msg: GameMessage, state: GameState) -> bool:
+        """`irx` of a stack that one uid shares between places: {2: {1: quantity, 4: place}} per place it is in, {3: {1: total, 3: uid}}.
+        The total is right, and so are the bank's and the Haven Bag's quantities; the bag's can lag one change behind (a purchase into a
+        stack the bank also holds: bag 4 + bank 10 with total 15, and the next full list says bag 5, 3.8.2.5 and 3.8.4.9 recordings,
+        2026-12-20). So the bag gets the total less the storage listed. Unannotated (bag only) messages go to GameState."""
+        fields = scan_fields(msg.raw_body)
+        places = {}
+        for n, raw in fields:
+            where = dict(scan_fields(raw)) if n == 2 and isinstance(raw, bytes) else {}
+            if where.get(4) in (1, 2, 3) and type(where.get(1, 0)) is int:
+                places[where[4]] = where.get(1, 0)   # protobuf leaves out a zero
+        body = dict(fields)
+        stack = dict(scan_fields(body[3])) if isinstance(body.get(3), bytes) else {}
+        uid, total = stack.get(3), stack.get(1, 0)
+        if not places or type(uid) is not int or type(total) is not int:
+            return False
+        known = state.inventory.get(uid) or (self.bank or {}).get(uid) or (self.haven or {}).get(uid)
+        for place, storage in ((2, self.bank), (3, self.haven)):   # a place not listed holds none (a bank-only stack lists no bag)
+            quantity = places.get(place, 0)
+            if storage is None:
+                continue
+            if quantity <= 0:
+                storage.pop(uid, None)
+            elif uid in storage:
+                storage[uid].quantity = quantity
+            elif known:
+                storage[uid] = Item(uid=uid, gid=known.gid, quantity=quantity, position=BAG)
+        carried = max(0, total - places.get(2, 0) - places.get(3, 0))
+        was = state.inventory.get(uid)
+        if carried and was is None and known:   # a purchase into a stack only the bank had (the bag did not hold this uid yet)
+            state.inventory[uid] = Item(uid=uid, gid=known.gid, quantity=carried, position=BAG)
+            state._emit(kind="item_added", item_id=known.gid, uid=uid, old=0, new=carried)
+        elif was is not None and not carried:
+            del state.inventory[uid]
+            state._emit(kind="item_removed", item_id=was.gid, uid=uid, old=was.quantity, new=0)
+        elif was is not None and was.quantity != carried:
+            old, was.quantity = was.quantity, carried
+            state._emit(kind="item_changed", item_id=was.gid, uid=uid, old=old, new=carried)
+        return True
 
     def snapshot(self, state: GameState, at: float, *, immediate: bool = False) -> dict | None:
         """Changed holdings; inventory messages bypass the periodic throttle so purchase lists update immediately."""

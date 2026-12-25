@@ -23,6 +23,7 @@ from kamakit.helper.config import SITE
 from kamakit.protocol.rawdecode import decode
 
 DASHBOARD = "http://127.0.0.1:8765"
+NO_CHARACTER_S = 90.0   # after a login's first game message: the character and quest list are known well before (they come within seconds)
 
 
 class Pipeline:
@@ -38,6 +39,9 @@ class Pipeline:
         self._sent_for: int | None = None
         self.on_action = None             # called with what the player asked the game to do in a marketplace (helper/clipqueue.py)
         self.on_status = None             # called with the status when it changes, and now and then (the dashboard shows it)
+        self.on_report = None             # called with (code, fields) for a problem reading the game (the site keeps them: dashboard/diagnostics.py)
+        self._game_since: float | None = None   # after a server choice: when the game server's first message came
+        self._login_checked = True              # this login's character check was done (or there was no server choice to check)
         self._status: tuple | None = None
         self._status_at = 0.0
         self.observers: list = []         # called with (payload, outgoing) for every frame (extensions: helper/extensions.py)
@@ -79,11 +83,14 @@ class Pipeline:
             self._trace(payload, outgoing)
         for observer in self.observers:
             observer(payload, outgoing)
-        if outgoing and self._explicit_server is None:
-            chosen = chosen_server(payload)
-            if chosen is not None and chosen != self.server_id:
-                self.server_id = chosen
-                self.log(f"helper: the game is logging in to server {chosen}")
+        chosen = chosen_server(payload) if outgoing else None
+        if chosen is not None:   # a login: its character and quest list are checked once its game data has come for a while
+            self._game_since, self._login_checked = None, False
+        elif not outgoing and self._game_since is None and not self._login_checked and payload[:1] != b"\x12":
+            self._game_since = at or time.time()   # the first game server message (a connection server's is field 2: 0x12)
+        if chosen is not None and self._explicit_server is None and chosen != self.server_id:
+            self.server_id = chosen
+            self.log(f"helper: the game is logging in to server {chosen}")
         with self._lock:
             events = self.tracker.feed(payload, outgoing, at)
             character = self.tracker.character
@@ -92,8 +99,10 @@ class Pipeline:
             if self.on_action:
                 self.on_action(action)
         self._report_status(at or time.time())
+        self._check_login(at or time.time())
         if not self._told_unreadable and self.tracker.unreadable:
             self._told_unreadable = True
+            self._problem("unreadable", build=self.tracker.messages.version, messages_seen=self.tracker.messages_seen, messages_named=self.tracker.messages_named)
             self.log(f"helper: the game's messages are not those of build {self.tracker.messages.version}: the game was probably "
                      "updated, and KamaKit Helper needs an update for it")
         if character and (events or (self._sent_for == character["id"] and character != self._sent)):
@@ -108,6 +117,26 @@ class Pipeline:
             self.log("helper: quest or inventory data seen, but not which character it belongs to. Log out to the character list "
                      "and choose the character again.")
 
+
+    def _problem(self, code: str, **fields) -> None:
+        if self.on_report:
+            self.on_report(code, fields)
+
+    def _check_login(self, now: float) -> None:
+        """NO_CHARACTER_S after a login's game data began, the character and its quest list must be known (they come at once). If not,
+        the game is read but not understood: the site hears what was missing and how much of the game's talk was recognised."""
+        if self._login_checked or self._game_since is None or now - self._game_since < NO_CHARACTER_S:
+            return
+        self._login_checked = True
+        with self._lock:
+            character, quests = self.tracker.character is not None, self.tracker.quests_synced
+            seen, named, unknown = self.tracker.messages_seen, self.tracker.messages_named, bool(self.tracker.unknown_character_events)
+        if character and quests:
+            return
+        self.log(f"helper: {NO_CHARACTER_S:.0f} s into the game, {'the character' if not character else 'the quest list'} is still unknown "
+                 f"({named} of {seen} messages recognised)")
+        self._problem("no_character", character=character, quests=quests, messages_seen=seen, messages_named=named, unknown_events=unknown,
+                      build=self.tracker.messages.version)
 
     def _report_status(self, now: float) -> None:
         if not self.on_status:
@@ -357,6 +386,8 @@ def main(extensions=()) -> None:
         pipeline.on_action = clipq.act
     if sender:
         pipeline.on_status = sender.status
+        from kamakit import __version__
+        pipeline.on_report = lambda code, fields: sender.report({"code": code, "version": __version__, **fields})
     if face:
         face.attach(sender, pipeline)
     elif args.token and live:   # no icon to ask for it: the account's language is read here (the Helper's language when on Automatic)
@@ -383,10 +414,10 @@ def main(extensions=()) -> None:
     log = lambda m: print(m, file=sys.stderr)   # noqa: E731
     if not winapi.available:
         p.error("watching the game needs Windows (elsewhere, read a recording with --replay FILE)")
-    print(f"Watching the game (tcp 5555); sending quest progress to {args.dashboard}.\n"
+    print(f"Watching the game (tcp 5555, or 443 when the game server uses it); sending quest progress to {args.dashboard}.\n"
           "Started after logging in? Log out to the character list and choose the character again, so it sees who you are. "
           "Quests finished earlier and the first inventory are only seen at login (or when a window such as the marketplace re-sends the items).", file=sys.stderr)
-    sniffer = RawSniffer(pipeline.frame)   # raw sockets, as administrator: nothing to install
+    sniffer = RawSniffer(pipeline.frame, log=log, report=pipeline.on_report)   # raw sockets, as administrator: nothing to install
     if args.no_overlay:
         sniffer.run()
         return
